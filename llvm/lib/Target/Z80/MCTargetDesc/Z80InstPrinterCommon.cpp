@@ -140,6 +140,22 @@ void Z80InstPrinterCommon::printOffset(const MCInst *MI, unsigned Op,
        << formatImm(AddNegativeOffset ? Offset : std::abs(Offset));
 }
 
+void Z80InstPrinterCommon::printHLDisp(const MCInst *MI, unsigned Op,
+                                       raw_ostream &OS) {
+  OS << markup("<mem:") << "(hl";
+  int64_t Disp = MI->getOperand(Op).getImm();
+  if (Disp)
+    OS << " + " << formatImm(Disp);
+  OS << ')' << markup(">");
+}
+
+void Z80InstPrinterCommon::printPCDisp(const MCInst *MI, uint64_t Address,
+                                       unsigned Op, raw_ostream &OS) {
+  OS << markup("<mem:") << "(pc + ";
+  printOperand(MI, Op, OS);
+  OS << ')' << markup(">");
+}
+
 void Z80InstPrinterCommon::printIndirect(const MCInst *MI, unsigned Op,
                                          raw_ostream &OS) {
   OS << markup("<mem:") << '(';

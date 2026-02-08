@@ -432,6 +432,14 @@ bool Z80InstructionSelector::selectConstant(MachineInstr &I,
   const Register DefReg = I.getOperand(0).getReg();
   LLT Ty = MRI.getType(DefReg);
 
+  // PIC: use LDA for address-of-global on ZZ80
+  if (I.getOpcode() == TargetOpcode::G_GLOBAL_VALUE &&
+      TM.getRelocationModel() == Reloc::PIC_ &&
+      STI.hasPCRelative() && Ty.getSizeInBits() == 16) {
+    I.setDesc(TII.get(Z80::LDA16pd));
+    return constrainSelectedInstRegOperands(I, TII, TRI, RBI);
+  }
+
   unsigned NewOpc;
   switch (Ty.getSizeInBits()) {
   case 8:
@@ -882,6 +890,40 @@ bool Z80InstructionSelector::selectLoadStore(MachineInstr &I,
 
   unsigned Opc;
   if (MOs.size() == 1 && (MOs[0].isImm() || MOs[0].isGlobal())) {
+    // PIC: use PC-relative load/store for globals on ZZ80
+    bool IsPIC = MOs[0].isGlobal() &&
+                 TM.getRelocationModel() == Reloc::PIC_ &&
+                 STI.hasPCRelative();
+    if (IsPIC && RMWOps.empty()) {
+      switch (Ty.getSizeInBits()) {
+      case 8: {
+        MachineIRBuilder Builder(I);
+        MachineInstrBuilder CopyI;
+        if (IsLoad) {
+          Builder.setInsertPt(Builder.getMBB(),
+                              std::next(Builder.getInsertPt()));
+          CopyI = Builder.buildCopy(ValReg, Register(Z80::A));
+          Opc = Z80::LD8apd;
+        } else {
+          CopyI = Builder.buildCopy(Register(Z80::A), ValReg);
+          Opc = Z80::LD8pda;
+        }
+        I.setDesc(TII.get(Opc));
+        MIB.add(MOs[0]);
+        MIB.addReg(Z80::A, getDefRegState(IsLoad) | RegState::Implicit);
+        return RBI.constrainGenericRegister(ValReg, Z80::R8RegClass, MRI) &&
+               constrainSelectedInstRegOperands(I, TII, TRI, RBI);
+      }
+      case 16:
+        I.setDesc(TII.get(IsLoad ? Z80::LDW16pd : Z80::LDW16dp));
+        if (IsLoad)
+          MIB.addDef(ValReg);
+        MIB.add(MOs[0]);
+        if (!IsLoad)
+          MIB.addReg(ValReg);
+        return constrainSelectedInstRegOperands(I, TII, TRI, RBI);
+      }
+    }
     if (RMWOps.empty()) {
       switch (Ty.getSizeInBits()) {
       case 8: {

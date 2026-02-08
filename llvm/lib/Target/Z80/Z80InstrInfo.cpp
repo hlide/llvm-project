@@ -111,9 +111,11 @@ unsigned Z80InstrInfo::getInstSizeInBytes(const MachineInstr &MI) const {
   for (unsigned OpIdx = 0; OpIdx != 2; ++OpIdx) {
     if (!(TSFlags & Z80II::Idx0Pre << OpIdx))
       continue;
-    // If the instruction has no operand at this index (e.g., RAISE/LDPC where
-    // the prefix is part of the fixed encoding), count the prefix unconditionally.
+    // Count the prefix if: the operand doesn't exist (fixed encoding like
+    // RAISE/LDPC), the operand is not a register (PC-relative pcdisp), or
+    // the operand is an index register.
     if (OpIdx >= MI.getNumOperands() ||
+        !MI.getOperand(OpIdx).isReg() ||
         isIndex(MI.getOperand(OpIdx), getRegisterInfo())) {
       IdxPre = true;
       // EZ80: index prefix substitutes for ED prefix (DD replaces ED)
@@ -1270,18 +1272,24 @@ bool Z80InstrInfo::expandPostRAPseudo(MachineInstr &MI) const {
     // ZZ80 LDw: use native 16-bit load
     if (Subtarget.hasLDw()) {
       bool Index = Z80::I16RegClass.contains(Reg);
-      bool Overlap = RI.isSubRegisterEq(AddrReg, Reg);
       bool AddrIsIndex = Z80::I16RegClass.contains(AddrReg);
       bool AddrIsHL = RI.isSubRegisterEq(Z80::UHL, AddrReg);
       // Case 1: Direct LDW (no scratch needed)
-      if (!Index && !Overlap &&
-          !(Opc == Z80::LD88rp && AddrIsIndex)) {
-        MI.setDesc(get(Opc == Z80::LD88ro ? Z80::LDW16ro : Z80::LDW16rp));
+      // LDW reads the full word before writing, so self-overlap
+      // (e.g., ldw hl,(hl)) is safe — no scratch needed.
+      if (!Index) {
+        if (Opc == Z80::LD88rp && AddrIsIndex) {
+          // ldw rr,(ix/iy) → use offset form with offset 0
+          MI.setDesc(get(Z80::LDW16ro));
+          MIB.addImm(0);
+        } else {
+          MI.setDesc(get(Opc == Z80::LD88ro ? Z80::LDW16ro : Z80::LDW16rp));
+        }
         break;
       }
       // Case 2: LDW into scratch, then copy to dest
-      // Used when dest is IX/IY (Index) or dest overlaps addr (Overlap)
-      if (Index || Overlap) {
+      // Used when dest is IX/IY (Index)
+      if (Index) {
         unsigned LDWOpc;
         MCRegister Scratch;
         bool CanUseLDW;
@@ -1305,20 +1313,25 @@ bool Z80InstrInfo::expandPostRAPseudo(MachineInstr &MI) const {
               ? TRI.getMatchingSuperReg(Scratch, Z80::sub_short,
                                         &Z80::R24RegClass)
               : Scratch;
-          // Save scratch
-          applySPAdjust(
-              *BuildMI(MBB, MI, DL,
-                       get(Is24Bit ? Z80::PUSH24r : Z80::PUSH16r))
-                   .addReg(ScratchSuper, RegState::Undef));
+          // Only save/restore scratch if it's live at this point.
+          bool ScratchLive =
+              MBB.computeRegisterLiveness(&TRI, ScratchSuper,
+                                          MI) ==
+              MachineBasicBlock::LQR_Live;
+          if (ScratchLive)
+            applySPAdjust(
+                *BuildMI(MBB, MI, DL,
+                         get(Is24Bit ? Z80::PUSH24r : Z80::PUSH16r))
+                     .addReg(ScratchSuper, RegState::Undef));
           // LDW scratch, (addr)
           MI.setDesc(get(LDWOpc));
           DstOp.setReg(Scratch);
           // Copy scratch → original dest
           copyPhysReg(MBB, Next, DL, OrigReg, Scratch, true);
-          // Restore scratch
-          applySPAdjust(*BuildMI(
-              MBB, Next, DL, get(Is24Bit ? Z80::POP24r : Z80::POP16r),
-              ScratchSuper));
+          if (ScratchLive)
+            applySPAdjust(*BuildMI(
+                MBB, Next, DL, get(Is24Bit ? Z80::POP24r : Z80::POP16r),
+                ScratchSuper));
           break;
         }
       }
@@ -1422,8 +1435,18 @@ bool Z80InstrInfo::expandPostRAPseudo(MachineInstr &MI) const {
       bool AddrIsIndex = Z80::I16RegClass.contains(AddrReg);
       bool AddrIsHL = RI.isSubRegisterEq(Z80::UHL, AddrReg);
       // Case 1: Direct LDW store (no scratch needed)
-      if (!Index && !(Opc == Z80::LD88pr && AddrIsIndex)) {
-        MI.setDesc(get(Opc == Z80::LD88or ? Z80::LDW16or : Z80::LDW16pr));
+      if (!Index) {
+        if (Opc == Z80::LD88pr && AddrIsIndex) {
+          // ldw (ix/iy),rr → use offset form with offset 0
+          // Transform [addr_reg, src_reg] → [addr_reg, 0, src_reg]
+          MachineOperand SrcMO = MI.getOperand(1);
+          MI.removeOperand(1);
+          MI.setDesc(get(Z80::LDW16or));
+          MIB.addImm(0);
+          MIB.add(SrcMO);
+        } else {
+          MI.setDesc(get(Opc == Z80::LD88or ? Z80::LDW16or : Z80::LDW16pr));
+        }
         break;
       }
       // Case 2: Copy src to scratch, then LDW store from scratch
@@ -1450,20 +1473,25 @@ bool Z80InstrInfo::expandPostRAPseudo(MachineInstr &MI) const {
               ? TRI.getMatchingSuperReg(Scratch, Z80::sub_short,
                                         &Z80::R24RegClass)
               : Scratch;
-          // Save scratch
-          applySPAdjust(
-              *BuildMI(MBB, MI, DL,
-                       get(Is24Bit ? Z80::PUSH24r : Z80::PUSH16r))
-                   .addReg(ScratchSuper, RegState::Undef));
+          // Only save/restore scratch if it's live at this point.
+          bool ScratchLive =
+              MBB.computeRegisterLiveness(&TRI, ScratchSuper,
+                                          MI) ==
+              MachineBasicBlock::LQR_Live;
+          if (ScratchLive)
+            applySPAdjust(
+                *BuildMI(MBB, MI, DL,
+                         get(Is24Bit ? Z80::PUSH24r : Z80::PUSH16r))
+                     .addReg(ScratchSuper, RegState::Undef));
           // Copy IX/IY → scratch
           copyPhysReg(MBB, MI, DL, Scratch, OrigReg, SrcOp.isKill());
           // LDW (addr), scratch
           MI.setDesc(get(LDWOpc));
           SrcOp.setReg(Scratch);
-          // Restore scratch
-          applySPAdjust(*BuildMI(
-              MBB, Next, DL, get(Is24Bit ? Z80::POP24r : Z80::POP16r),
-              ScratchSuper));
+          if (ScratchLive)
+            applySPAdjust(*BuildMI(
+                MBB, Next, DL, get(Is24Bit ? Z80::POP24r : Z80::POP16r),
+                ScratchSuper));
           break;
         }
       }

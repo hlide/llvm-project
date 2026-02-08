@@ -179,6 +179,9 @@ def HaveCoroutine  : Predicate<"Subtarget->hasCoroutine()">,
 def HaveLDw        : Predicate<"Subtarget->hasLDw()">,
                      AssemblerPredicate<(all_of FeatureLDw),
                                         "16-bit indexed load/store">;
+def HaveHLdd       : Predicate<"Subtarget->hasHLdd()">,
+                     AssemblerPredicate<(all_of FeatureHLdd),
+                                        "HL+displacement addressing">;
 
 //===----------------------------------------------------------------------===//
 // Z80 Instruction Format Definitions.
@@ -243,6 +246,18 @@ let OperandType = "OPERAND_MEMORY" in {
     def off : Operand<iPTR> {
       let MIOperandInfo = (ops iptr_rc, i8imm);
     }
+  }
+}
+
+let OperandType = "OPERAND_MEMORY" in {
+  let PrintMethod = "printHLDisp" in {
+    def hldisp : Operand<i16>;
+  }
+}
+
+let OperandType = "OPERAND_PCREL" in {
+  let PrintMethod = "printPCDisp" in {
+    def pcdisp : Operand<i16>;
   }
 }
 
@@ -1326,6 +1341,85 @@ let mayStore = true in {
                      (outs), (ins mem:$dst, G16:$src)>,
                 Requires<[HaveLDw]>;
 }
+
+// LDw rp,(HL+dd) — 16-bit load from HL+displacement (ZZ80 extension)
+// HL,(HL+dd) = ED 3C dd | IX,(HL+dd) = DD ED 3C dd | IY,(HL+dd) = FD ED 3C dd
+let mayLoad = true, Uses = [HL] in
+  def LDW16ad : I16i<Pre<Idx0Pre, EDPre>, 0x3C, "ldw", "\t$dst, $src", "",
+                     (outs A16:$dst), (ins hldisp:$src)>,
+                Requires<[HaveHLdd]>;
+// LDw (HL+dd),rp — 16-bit store to HL+displacement (ZZ80 extension)
+// (HL+dd),HL = ED 3D dd | (HL+dd),IX = DD ED 3D dd | (HL+dd),IY = FD ED 3D dd
+let mayStore = true, Uses = [HL] in
+  def LDW16da : I16i<Pre<Idx1Pre, EDPre>, 0x3D, "ldw", "\t$dst, $src", "",
+                     (outs), (ins hldisp:$dst, A16:$src)>,
+                Requires<[HaveHLdd]>;
+// LDA rp,(HL+dd) — load effective address HL+displacement (ZZ80 extension)
+// HL,(HL+dd) = ED 3A dd | IX,(HL+dd) = DD ED 3A dd | IY,(HL+dd) = FD ED 3A dd
+let Uses = [HL] in
+  def LDA16ad : I16i<Pre<Idx0Pre, EDPre>, 0x3A, "lda", "\t$dst, $src", "",
+                     (outs A16:$dst), (ins hldisp:$src)>,
+                Requires<[HaveHLdd]>;
+
+//===----------------------------------------------------------------------===//
+// ZZ80 PC-Relative Addressing Instructions.
+//===----------------------------------------------------------------------===//
+
+// 16-bit load: LDw rp,(PC+dd) — load word from PC-relative address
+// HL,(PC+dd) = ED 24 dd | IX,(PC+dd) = DD ED 24 dd | IY,(PC+dd) = FD ED 24 dd
+let mayLoad = true in
+  def LDW16pd : I16i<Pre<Idx0Pre, EDPre>, 0x24, "ldw", "\t$dst, $src", "",
+                     (outs A16:$dst), (ins pcdisp:$src)>,
+                Requires<[HavePCRelative]>;
+// 16-bit store: LDw (PC+dd),rp — store word to PC-relative address
+// (PC+dd),HL = ED 25 dd | (PC+dd),IX = DD ED 25 dd | (PC+dd),IY = FD ED 25 dd
+let mayStore = true in
+  def LDW16dp : I16i<Pre<Idx1Pre, EDPre>, 0x25, "ldw", "\t$dst, $src", "",
+                     (outs), (ins pcdisp:$dst, A16:$src)>,
+                Requires<[HavePCRelative]>;
+// 8-bit load: LD A,(PC+dd) — load byte from PC-relative address
+// A,(PC+dd) = FD 78 dd
+let mayLoad = true, Defs = [A] in
+  def LD8apd : Ii<Idx1Pre, 0x78, "ld", "\ta, $src", "",
+                  (outs), (ins pcdisp:$src)>,
+              Requires<[HavePCRelative]>;
+// 8-bit store: LD (PC+dd),A — store byte to PC-relative address
+// (PC+dd),A = ED 23 dd
+let mayStore = true, Uses = [A] in
+  def LD8pda : Ii<EDPre, 0x23, "ld", "\t$dst, a", "",
+                  (outs), (ins pcdisp:$dst)>,
+              Requires<[HavePCRelative]>;
+// LEA: LDA rp,(PC+dd) — load effective address from PC-relative
+// HL,(PC+dd) = ED 22 dd | IX,(PC+dd) = DD ED 22 dd | IY,(PC+dd) = FD ED 22 dd
+def LDA16pd : I16i<Pre<Idx0Pre, EDPre>, 0x22, "lda", "\t$dst, $src", "",
+                   (outs A16:$dst), (ins pcdisp:$src)>,
+              Requires<[HavePCRelative]>;
+
+// 8-bit ALU with PC-relative operand: OP A,(PC+dd)
+// All use FD prefix (Idx1Pre = fixed FD)
+let mayLoad = true, Defs = [A, F], Uses = [A] in {
+  def ADD8apd : Ii<Idx1Pre, 0x80, "add", "\ta, $src", "", (outs), (ins pcdisp:$src)>, Requires<[HavePCRelative]>;
+  def ADC8apd : Ii<Idx1Pre, 0x88, "adc", "\ta, $src", "", (outs), (ins pcdisp:$src)>, Requires<[HavePCRelative]>;
+  def SUB8apd : Ii<Idx1Pre, 0x90, "sub", "\ta, $src", "", (outs), (ins pcdisp:$src)>, Requires<[HavePCRelative]>;
+  def SBC8apd : Ii<Idx1Pre, 0x98, "sbc", "\ta, $src", "", (outs), (ins pcdisp:$src)>, Requires<[HavePCRelative]>;
+  def AND8apd : Ii<Idx1Pre, 0xA0, "and", "\ta, $src", "", (outs), (ins pcdisp:$src)>, Requires<[HavePCRelative]>;
+  def XOR8apd : Ii<Idx1Pre, 0xA8, "xor", "\t$src",   "", (outs), (ins pcdisp:$src)>, Requires<[HavePCRelative]>;
+  def OR8apd  : Ii<Idx1Pre, 0xB0, "or",  "\t$src",   "", (outs), (ins pcdisp:$src)>, Requires<[HavePCRelative]>;
+}
+let mayLoad = true, Defs = [F], Uses = [A] in
+  def CP8apd  : Ii<Idx1Pre, 0xB8, "cp",  "\ta, $src", "", (outs), (ins pcdisp:$src)>, Requires<[HavePCRelative]>;
+
+// 16-bit ALU with PC-relative operand: OPw HL,(PC+dd)
+// All use fixed DD ED (Idx0Pre + EDPre), HL implicit, no register operand
+let mayLoad = true, Defs = [HL, F], Uses = [HL] in {
+  def ADD16apd : I16i<Pre<Idx0Pre, EDPre>, 0xF6, "addw", "\thl, $src", "",
+                      (outs), (ins pcdisp:$src)>, Requires<[HavePCRelative]>;
+  def SUB16apd : I16i<Pre<Idx0Pre, EDPre>, 0xFE, "subw", "\thl, $src", "",
+                      (outs), (ins pcdisp:$src)>, Requires<[HavePCRelative]>;
+}
+let mayLoad = true, Defs = [F], Uses = [HL] in
+  def CP16apd  : I16i<Pre<Idx0Pre, EDPre>, 0xF7, "cpw",  "\thl, $src", "",
+                      (outs), (ins pcdisp:$src)>, Requires<[HavePCRelative]>;
 
 //===----------------------------------------------------------------------===//
 // ZZ80 SP-Relative Addressing Instructions.

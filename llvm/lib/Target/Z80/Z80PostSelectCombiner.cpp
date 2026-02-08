@@ -217,6 +217,14 @@ bool Z80PostSelectCombiner::runOnMachineFunction(MachineFunction &MF) {
       case Z80::XOR8ar:
       case Z80::XOR8ai:
       case Z80::OR8ai:
+      case Z80::ADD8apd:
+      case Z80::ADC8apd:
+      case Z80::SUB8apd:
+      case Z80::SBC8apd:
+      case Z80::AND8apd:
+      case Z80::XOR8apd:
+      case Z80::OR8apd:
+      case Z80::CP8apd:
         SZFlagLoc.setReg(Z80::A);
         break;
       case Z80::RLC8g:

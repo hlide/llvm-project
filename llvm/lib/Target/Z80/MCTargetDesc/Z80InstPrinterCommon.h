@@ -39,6 +39,9 @@ public:
                     raw_ostream &OS);
   void printCondCode(const MCInst *MI, unsigned OpNo, raw_ostream &OS);
   void printOffset(const MCInst *MI, unsigned OpNo, raw_ostream &OS);
+  void printHLDisp(const MCInst *MI, unsigned OpNo, raw_ostream &OS);
+  void printPCDisp(const MCInst *MI, uint64_t Address, unsigned OpNo,
+                   raw_ostream &OS);
   void printIndirect(const MCInst *MI, unsigned OpNo, raw_ostream &OS);
   void printIndirectOffset(const MCInst *MI, unsigned OpNo, raw_ostream &OS);
 
