@@ -635,6 +635,51 @@ bool Z80MachineLateOptimization::runOnMachineFunction(MachineFunction &MF) {
         }
         break;
       }
+      case Z80::ADD16ao: {
+        // Peephole: LD16ri reg, N / ADD16ao HL, reg → LDA16ad HL, N
+        // Replaces ld de,N + add hl,de with lda hl,(hl+N)
+        const auto &Z80STI = MF.getSubtarget<Z80Subtarget>();
+        if (!Z80STI.hasHLdd())
+          break;
+        if (MIB->getOperand(0).getReg() != Z80::HL)
+          break;
+        // LDA doesn't set flags; ADD does. Check flags are dead.
+        if (!LiveUnits.available(Z80::F))
+          break;
+        MCRegister SrcReg = MIB->getOperand(2).getReg();
+        MachineBasicBlock::iterator PrevIt(MIB.getInstr());
+        if (PrevIt == MBB.begin())
+          break;
+        --PrevIt;
+        MachineInstr &PrevMI = *PrevIt;
+        if (PrevMI.getOpcode() != Z80::LD16ri)
+          break;
+        if (PrevMI.getOperand(0).getReg() != SrcReg)
+          break;
+        if (!MIB->killsRegister(SrcReg, TRI))
+          break;
+        const MachineOperand &ImmMO = PrevMI.getOperand(1);
+        int64_t Imm;
+        if (ImmMO.isImm())
+          Imm = ImmMO.getImm();
+        else if (ImmMO.isCImm())
+          Imm = ImmMO.getCImm()->getSExtValue();
+        else
+          break;
+        LLVM_DEBUG(dbgs() << "Replacing: "; PrevMI.dump();
+                   dbgs() << "     And:  "; MIB->dump();
+                   dbgs() << "     With: ");
+        auto NewMI = BuildMI(MBB, MIB.getInstr(), MIB->getDebugLoc(),
+                             TII.get(Z80::LDA16ad), Z80::HL)
+                         .addImm(Imm);
+        LLVM_DEBUG(NewMI->dump());
+        PrevMI.eraseFromParent();
+        MIB->eraseFromParent();
+        clobber<MCRegAliasIterator>(Z80::HL, true);
+        assign(Z80::F);
+        Changed = true;
+        continue;
+      }
       case Z80::ADD16as: {
         // Peephole: LD16ri HL, imm / ADD16as HL, SP → LDA16hs_sp imm
         const auto &Z80STI = MF.getSubtarget<Z80Subtarget>();

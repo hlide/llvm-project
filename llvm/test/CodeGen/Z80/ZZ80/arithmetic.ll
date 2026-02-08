@@ -203,3 +203,17 @@ define void @test_ldw_store_abs(i16* %p, i16 %v) {
   store i16 %v, i16* %p
   ret void
 }
+
+; === Test: address computation uses lda hl,(hl+dd) on ZZ80 ===
+%pair = type { i16, i16 }
+define i16* @test_lda_hldd(%pair* %p) {
+; ZZ80-LABEL: _test_lda_hldd:
+; ZZ80:         lda hl, (hl + 2)
+; ZZ80-NOT:     add hl, de
+;
+; Z80-LABEL: _test_lda_hldd:
+; Z80-NOT:     lda hl, (hl
+; Z80:         add hl, de
+  %b_ptr = getelementptr %pair, %pair* %p, i32 0, i32 1
+  ret i16* %b_ptr
+}

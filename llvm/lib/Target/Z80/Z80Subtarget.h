@@ -73,6 +73,7 @@ class Z80Subtarget final : public Z80GenSubtargetInfo {
   bool HasEXReg = false;
   bool HasCoroutine = false;
   bool HasLDw = false;
+  bool HasHLdd = false;
 
   // Ordering here is important. Z80InstrInfo initializes Z80RegisterInfo which
   // Z80TargetLowering needs.
@@ -159,6 +160,7 @@ public:
   bool hasEXReg() const { return HasEXReg; }
   bool hasCoroutine() const { return HasCoroutine; }
   bool hasLDw() const { return HasLDw; }
+  bool hasHLdd() const { return HasHLdd; }
 };
 } // namespace llvm
 

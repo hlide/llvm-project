@@ -64,6 +64,8 @@ def FeatureCoroutine   : SubtargetFeature<"coroutine", "HasCoroutine", "true",
                           "Hardware coroutine support (RAISE/LDPC)">;
 def FeatureLDw         : SubtargetFeature<"ldw", "HasLDw", "true",
                           "16-bit indexed load/store (LDw)">;
+def FeatureHLdd        : SubtargetFeature<"hldd", "HasHLdd", "true",
+                          "HL+displacement addressing (HL+dd)">;
 
 //===----------------------------------------------------------------------===//
 // Z80 Subtarget state
@@ -92,7 +94,7 @@ def : Proc<"zz80",        [FeatureUndoc, FeatureIdxHalf,
                             FeatureBaseIndex,
                             Feature16BitALU, FeatureEXTS, FeatureLDA,
                             FeatureEXReg, FeatureCoroutine,
-                            FeatureLDw]>;
+                            FeatureLDw, FeatureHLdd]>;
 
 //===----------------------------------------------------------------------===//
 // Register File Description

@@ -93,6 +93,16 @@ define void @z80_ldw_store(i16* %p, i16 %v) {
   ret void
 }
 
+; === Z80 must NOT use lda hl,(hl+dd) ===
+%pair = type { i16, i16 }
+define i16* @z80_lda_hldd(%pair* %p) {
+; CHECK-LABEL: _z80_lda_hldd:
+; CHECK-NOT:   lda hl, (hl
+; CHECK:       add hl, de
+  %b_ptr = getelementptr %pair, %pair* %p, i32 0, i32 1
+  ret i16* %b_ptr
+}
+
 ; === Z80 must use IX as frame pointer ===
 define i16 @z80_frame() {
 ; CHECK-LABEL: _z80_frame:
